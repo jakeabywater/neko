@@ -54,11 +54,7 @@ export class Overlay {
   // touch devices: the on-screen keyboard's text, kept so that it can predict and autocorrect
   private readonly text = new TextInput(
     this.input,
-    (key) => {
-      if (!this.active) return
-      this.client.input.key(key, true)
-      this.client.input.key(key, false)
-    },
+    (key, down) => this.active && this.client.input.key(key, down),
     () => this.client.isTouchDevice,
   )
   private readonly cleanup: (() => void)[] = []

@@ -9,6 +9,7 @@
 
 const XK_BackSpace = 0xff08
 const XK_Return = 0xff0d
+const XK_Shift_L = 0xffe1
 
 const MAX_LENGTH = 64 // once the kept text is longer than this at a word break ...
 const KEEP_LENGTH = 24 // ... the last words, about this long, are kept
@@ -19,6 +20,13 @@ export function keysymOf(ch: string): number {
   if (ch === '\t') return 0xff09
   const cp = ch.codePointAt(0)!
   return cp <= 0xff ? cp : 0x01000000 | cp
+}
+
+// The server looks a keysym up among the keys as they type with the modifiers now held, so 'A'
+// or '!' sent alone becomes 'a' or a new key; with Shift held it finds the shifted key (or makes
+// a new key whose shifted level it is). Uppercase letters and the shifted symbols of a US layout.
+export function needsShift(ch: string): boolean {
+  return ch !== ch.toLowerCase() || '~!@#$%^&*()_+{}|:"<>?'.includes(ch)
 }
 
 // what turns `before` into `after` with the caret at the end: how many characters to delete
@@ -35,12 +43,13 @@ export class TextInput {
   private sent = '' // what the remote was sent since the last reset: the textarea as it was
   private diverted = new Set<string>() // keys left to the browser, whose keyup the Guacamole keyboard must not see
   private readonly input: HTMLTextAreaElement
-  private readonly tap: (keysym: number) => void // press and release one key on the remote
+  private readonly key: (keysym: number, down: boolean) => void // a key event on the remote
+  private shiftHeld = false // a hardware Shift is down, and was passed on to the remote
   readonly enabled: () => boolean
 
-  constructor(input: HTMLTextAreaElement, tap: (keysym: number) => void, enabled: () => boolean) {
+  constructor(input: HTMLTextAreaElement, key: (keysym: number, down: boolean) => void, enabled: () => boolean) {
     this.input = input
-    this.tap = tap
+    this.key = key
     this.enabled = enabled
   }
 
@@ -50,12 +59,25 @@ export class TextInput {
     this.input.value = ''
   }
 
+  private tap(keysym: number) {
+    this.key(keysym, true)
+    this.key(keysym, false)
+  }
+
+  // one character, with Shift around it when it needs it and none is held already
+  private type(ch: string) {
+    const shift = needsShift(ch) && !this.shiftHeld
+    if (shift) this.key(XK_Shift_L, true)
+    this.tap(keysymOf(ch))
+    if (shift) this.key(XK_Shift_L, false)
+  }
+
   // the textarea changed: bring the remote in line
   sync() {
     const value = this.input.value
     const { erase, insert } = diff(this.sent, value)
     for (let i = 0; i < erase; i++) this.tap(XK_BackSpace)
-    for (const ch of insert) this.tap(keysymOf(ch))
+    for (const ch of insert) this.type(ch)
     this.sent = value
     if (/[\n\r]/.test(insert)) return this.reset()
     // keep it short, but only cut at a word break, so the word being typed is never disturbed
@@ -90,7 +112,8 @@ export class TextInput {
           return
         }
         // Shift and Caps Lock only change the letters that come as text
-        if (e.key !== 'Shift' && e.key !== 'CapsLock') this.reset()
+        if (e.key === 'Shift') this.shiftHeld = true
+        else if (e.key !== 'CapsLock') this.reset()
       }),
       capture,
     )
@@ -103,7 +126,10 @@ export class TextInput {
     on(
       wrap,
       'keyup',
-      own((e: KeyboardEvent) => this.diverted.delete(e.code || e.key) && e.stopPropagation()),
+      own((e: KeyboardEvent) => {
+        if (e.key === 'Shift') this.shiftHeld = false
+        if (this.diverted.delete(e.code || e.key)) e.stopPropagation()
+      }),
       capture,
     )
     for (const ev of ['input', 'compositionstart', 'compositionupdate', 'compositionend'])

@@ -6,21 +6,26 @@ import { TextInput, diff, keysymOf } from './textinput.ts'
 
 const BS = 0xff08
 const RET = 0xff0d
+const SHIFT = 0xffe1
 
 const setup = () => {
   const sent: number[] = []
   const input = { value: '', setSelectionRange() {} } as unknown as HTMLTextAreaElement
   const text = new TextInput(
     input,
-    (k) => sent.push(k),
+    // key presses, and Shift releases as -SHIFT
+    (k, down) => (down || k === SHIFT) && sent.push(down ? k : -k),
     () => true,
   )
-  // the browser changed the textarea to `v`; returns what the remote got, as text with ⌫ and ⏎
+  // the browser changed the textarea to `v`; returns what the remote got, as text with ⌫ and ⏎,
+  // and [ ] for Shift down and up
   const edit = (v: string) => {
     sent.length = 0
     input.value = v
     text.sync()
-    return sent.map((k) => (k === BS ? '⌫' : k === RET ? '⏎' : String.fromCodePoint(k & 0xffffff))).join('')
+    const show = (k: number) =>
+      k === SHIFT ? '[' : k === -SHIFT ? ']' : k === BS ? '⌫' : k === RET ? '⏎' : String.fromCodePoint(k & 0xffffff)
+    return sent.map(show).join('')
   }
   return { input, text, edit }
 }
@@ -34,6 +39,14 @@ test('diff: characters to erase from the end, then the text to type', () => {
   assert.equal(keysymOf('é'), 0xe9)
   assert.equal(keysymOf('😀'), 0x0100_0000 | 0x1f600)
   assert.equal(keysymOf('\n'), RET)
+})
+
+test('uppercase letters and shifted symbols are typed with Shift held: the server looks keys up with the held modifiers', () => {
+  const { edit } = setup()
+  assert.equal(edit('Hi'), '[H]i')
+  assert.equal(edit('Hi! '), '[!] ')
+  assert.equal(edit('Hi! Is it "OK"? @me 1,2.'), '[I]s it ["][O][K]["][?] [@]me 1,2.')
+  assert.equal(edit('Hi! Is it "OK"? @me 1,2.É'), '[É]')
 })
 
 test('typing, an autocorrection on space, a predictive word, deleting', () => {
