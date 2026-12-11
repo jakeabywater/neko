@@ -44,7 +44,6 @@ export class TextInput {
   private diverted = new Set<string>() // keys left to the browser, whose keyup the Guacamole keyboard must not see
   private readonly input: HTMLTextAreaElement
   private readonly key: (keysym: number, down: boolean) => void // a key event on the remote
-  private shiftHeld = false // a hardware Shift is down, and was passed on to the remote
   readonly enabled: () => boolean
 
   constructor(input: HTMLTextAreaElement, key: (keysym: number, down: boolean) => void, enabled: () => boolean) {
@@ -64,9 +63,9 @@ export class TextInput {
     this.key(keysym, false)
   }
 
-  // one character, with Shift around it when it needs it and none is held already
+  // one character, with Shift around it when it needs it
   private type(ch: string) {
-    const shift = needsShift(ch) && !this.shiftHeld
+    const shift = needsShift(ch)
     if (shift) this.key(XK_Shift_L, true)
     this.tap(keysymOf(ch))
     if (shift) this.key(XK_Shift_L, false)
@@ -114,9 +113,15 @@ export class TextInput {
           this.diverted.add(e.key)
           return
         }
-        // Shift and Caps Lock only change the letters that come as text
-        if (e.key === 'Shift') this.shiftHeld = true
-        else if (e.key !== 'CapsLock') this.reset()
+        // Shift and Caps Lock only change the letters that come as text, which carry their own
+        // Shift. Passed on, the remote never had Shift held when the letter came (iOS: "Hi" came
+        // out "hi"), so keep them from the Guacamole keyboard.
+        if (e.key === 'Shift' || e.key === 'CapsLock') {
+          e.stopPropagation()
+          this.diverted.add(e.key)
+          return
+        }
+        this.reset()
       }),
       capture,
     )
@@ -135,7 +140,6 @@ export class TextInput {
       wrap,
       'keyup',
       own((e: KeyboardEvent) => {
-        if (e.key === 'Shift') this.shiftHeld = false
         const byCode = e.code !== '' && this.diverted.delete(e.code)
         const byKey = this.diverted.delete(e.key)
         if (byCode || byKey) e.stopPropagation()
