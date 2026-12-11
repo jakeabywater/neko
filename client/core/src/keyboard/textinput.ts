@@ -108,7 +108,10 @@ export class TextInput {
         if (this.isText(e)) {
           // the browser edits the textarea, and the input event that follows is synced
           e.stopPropagation()
-          this.diverted.add(e.code || e.key)
+          // iOS gives the keypress and keyup of a key a different code or key than its keydown,
+          // so remember both
+          if (e.code) this.diverted.add(e.code)
+          this.diverted.add(e.key)
           return
         }
         // Shift and Caps Lock only change the letters that come as text
@@ -120,7 +123,12 @@ export class TextInput {
     on(
       wrap,
       'keypress',
-      own((e: KeyboardEvent) => this.diverted.has(e.code || e.key) && e.stopPropagation()),
+      // the Guacamole keyboard types printable keys on keypress and cancels it, which stops the
+      // browser editing the textarea, so keep every text keypress from it (iOS: Shift then H came
+      // out as "h" and no input event followed)
+      own((e: KeyboardEvent) => {
+        if (this.isText(e) || this.diverted.has(e.code) || this.diverted.has(e.key)) e.stopPropagation()
+      }),
       capture,
     )
     on(
@@ -128,7 +136,9 @@ export class TextInput {
       'keyup',
       own((e: KeyboardEvent) => {
         if (e.key === 'Shift') this.shiftHeld = false
-        if (this.diverted.delete(e.code || e.key)) e.stopPropagation()
+        const byCode = e.code !== '' && this.diverted.delete(e.code)
+        const byKey = this.diverted.delete(e.key)
+        if (byCode || byKey) e.stopPropagation()
       }),
       capture,
     )
