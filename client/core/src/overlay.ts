@@ -3,6 +3,7 @@
 // who is not controlling. Attached by the consumer next to the transport's element (see attach);
 // the client itself knows nothing of it, so a stream-only consumer never loads it or the keyboard.
 import GuacamoleKeyboard from './keyboard/guacamole.js'
+import { TextInput } from './keyboard/textinput.ts'
 import { selectControlling, type NekoClient, type Pos } from './client.ts'
 import type { CursorImage } from './types.ts'
 
@@ -50,6 +51,16 @@ export class Overlay {
   private readonly ctx = this.canvas.getContext('2d')!
   private readonly input = document.createElement('textarea')
   private readonly keyboard = new GuacamoleKeyboard()
+  // touch devices: the on-screen keyboard's text, kept so that it can predict and autocorrect
+  private readonly text = new TextInput(
+    this.input,
+    (key) => {
+      if (!this.active) return
+      this.client.input.key(key, true)
+      this.client.input.key(key, false)
+    },
+    () => this.client.isTouchDevice,
+  )
   private readonly cleanup: (() => void)[] = []
   private box: HTMLElement | null = null
   private size = { width: 0, height: 0 } // of the box, in CSS px
@@ -152,8 +163,10 @@ export class Overlay {
       'drop',
       stop((e) => this.onDrop(e)),
     )
-    // text that arrives as input or composition events (IME, on-screen keyboards) is typed as
-    // key events by the Guacamole keyboard; the textarea only has to be emptied afterwards
+    // touch devices: on-screen keyboard text is kept and synced by `text` (it stops these events)
+    this.text.listen(this.wrap, on)
+    // otherwise text that arrives as input or composition events (IME) is typed as key events by
+    // the Guacamole keyboard; the textarea only has to be emptied afterwards
     on(input, 'input', (e) => !e.isComposing && (this.input.value = ''))
     on(input, 'compositionend', () => (this.input.value = ''))
     on(
@@ -161,7 +174,10 @@ export class Overlay {
       'paste',
       stop((e: ClipboardEvent) => this.onPaste(e.clipboardData?.getData('text/plain') ?? '')),
     )
-    on(input, 'blur', () => client.store.setState({ mobile_keyboard_open: false }))
+    on(input, 'blur', () => {
+      this.text.reset()
+      client.store.setState({ mobile_keyboard_open: false })
+    })
 
     // the box follows its parent and the remote screen
     const observer = new ResizeObserver(() => this.onResize())
@@ -280,6 +296,7 @@ export class Overlay {
   }
 
   private onButton(e: MouseEvent, down: boolean) {
+    if (down) this.text.reset() // the click may move the remote caret
     if (down) this.mouseDown = true
     else if (!this.mouseDown)
       return // only releases of presses that started on the video
@@ -378,6 +395,7 @@ export class Overlay {
   // let go of Ctrl, so the chord is completed with our own Ctrl when needed
   private async onPaste(text: string) {
     if (!this.active) return
+    this.text.reset()
     await this.client.preparePaste(text)
     if (!this.active) return
     const ctrl = this.ctrlDown
@@ -391,7 +409,14 @@ export class Overlay {
     const open = this.client.state.mobile_keyboard_open
     if (open)
       this.input.blur() // the blur handler clears the flag; set it from `open`, not from the flag
-    else this.input.focus()
+    else {
+      if (this.text.enabled()) {
+        // let the on-screen keyboard predict and correct (the field holds the current words)
+        this.input.spellcheck = true
+        this.input.setAttribute('autocorrect', 'on')
+      }
+      this.input.focus()
+    }
     this.client.store.setState({ mobile_keyboard_open: !open })
   }
 
@@ -400,6 +425,7 @@ export class Overlay {
   /////////////////////////////
 
   private onTouch(e: TouchEvent) {
+    if (e.type === 'touchstart') this.text.reset() // a tap may move the remote caret
     if (!this.client.controlling) {
       if (e.type === 'touchstart' && this.client.implicitControl) this.client.request()
       return // let the page scroll
@@ -428,6 +454,7 @@ export class Overlay {
 
   private onControl(controlling: boolean) {
     this.ctrlDown = 0
+    this.text.reset()
     this.noKeyUp.clear()
     this.updateCursorStyle()
     this.draw()
