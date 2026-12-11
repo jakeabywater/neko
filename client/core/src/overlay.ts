@@ -410,6 +410,7 @@ export class Overlay {
         // let the on-screen keyboard predict and correct (the field holds the current words)
         this.input.spellcheck = true
         this.input.setAttribute('autocorrect', 'on')
+        this.input.setAttribute('autocapitalize', 'sentences')
       }
       this.input.focus()
     }
