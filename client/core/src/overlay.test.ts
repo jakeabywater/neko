@@ -96,7 +96,7 @@ test('attach: cursor canvas and textarea after the transport’s element, as the
   )
   assert.deepEqual(
     wrap().children.map((c) => c.tag),
-    ['canvas', 'textarea'],
+    ['canvas', 'textarea', 'textarea'], // the cursor, the keys and touches, the composer
   )
   assert.equal(canvas().style.cssText, LAYER)
   assert.equal(
@@ -163,7 +163,7 @@ test('attaching twice replaces the first attachment: one set of elements, listen
     box.children.map((c) => c.tag),
     ['video', 'div'],
   )
-  assert.equal(wrap().children.length, 2)
+  assert.equal(wrap().children.length, 3)
   assert.equal(windowListeners.mouseup.size, 1)
   assert.deepEqual([subscribers('cursor.position'), subscribers('cursor.image')], [1, 1])
   assert.ok(resizeObservers[first - 1].disconnected, 'the first observer is gone')
@@ -306,7 +306,7 @@ test('mount(client, el): the stream and the overlay in a letterboxed box inside 
   )
   assert.deepEqual(
     mounted.children[1].children.map((c) => c.tag),
-    ['canvas', 'textarea'],
+    ['canvas', 'textarea', 'textarea'],
   )
   assert.equal(mounted.style.width, `${(500 * 1920) / 1080}px`)
   assert.equal(windowListeners.mouseup.size, 1)
@@ -366,4 +366,17 @@ test('store subscriptions: resize on the screen size, sync on visibility and int
     draw: before.draw + 1,
   })
   assert.deepEqual([o.visible, o.interactive, o.active], [true, true, true])
+})
+
+test('touch devices: the keyboard button focuses the composer, whose blur forgets its text', () => {
+  const { client, box, overlay, wrap } = setup()
+  ;(client as any).opts.inputMode = 'touch'
+  overlay.attach(box as any)
+  const composer = wrap().children[2]
+  assert.equal(composer.attrs['data-testid'], 'composer')
+  overlay.mobileKeyboardToggle()
+  assert.deepEqual([composer.focused, client.state.mobile_keyboard_open], [true, true])
+  composer.value = 'draft'
+  composer.dispatch('blur')
+  assert.deepEqual([composer.value, client.state.mobile_keyboard_open], ['', false])
 })

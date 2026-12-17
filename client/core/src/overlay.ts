@@ -11,6 +11,9 @@ const WHEEL_STEP = 53 // px of wheel delta per scroll step
 const WHEEL_LINE_HEIGHT = 19 // px per line when the browser reports lines
 const MOVE_THROTTLE_MS = 1000 / 60
 const LAYER = 'position:absolute;inset:0;width:100%;height:100%;'
+// the composer until the page places it: focusable (so the on-screen keyboard opens) but unseen
+const COMPOSER_HIDDEN =
+  'position:absolute;left:0;bottom:0;width:100%;height:40px;font-size:16px;opacity:0;pointer-events:none;resize:none;border:0;outline:0;'
 
 // X11 keysyms
 const XK = {
@@ -50,10 +53,13 @@ export class Overlay {
   private readonly canvas = document.createElement('canvas')
   private readonly ctx = this.canvas.getContext('2d')!
   private readonly input = document.createElement('textarea')
+  // touch devices: the on-screen keyboard types into this real text box, a copy of the remote one,
+  // so that iOS can predict, correct and move the caret natively. Hidden until the page places it
+  // over the remote text box (it is found by data-testid="composer").
+  readonly composer = document.createElement('textarea')
   private readonly keyboard = new GuacamoleKeyboard()
-  // touch devices: the on-screen keyboard's text, kept so that it can predict and autocorrect
   private readonly text = new TextInput(
-    this.input,
+    this.composer,
     (key, down) => this.active && this.client.input.key(key, down),
     () => this.client.isTouchDevice,
   )
@@ -87,11 +93,20 @@ export class Overlay {
     this.input.setAttribute('autocapitalize', 'off')
     this.input.setAttribute('autocomplete', 'off')
     this.input.setAttribute('data-gramm', 'false')
-    this.wrap.append(this.canvas, this.input)
+    this.composer.setAttribute('data-testid', 'composer')
+    this.composer.style.cssText = COMPOSER_HIDDEN
+    this.composer.spellcheck = true
+    this.composer.setAttribute('autocorrect', 'on')
+    this.composer.setAttribute('autocapitalize', 'sentences')
+    this.composer.setAttribute('autocomplete', 'off')
+    this.composer.setAttribute('enterkeyhint', 'send')
+    this.composer.setAttribute('data-gramm', 'false')
+    this.wrap.append(this.canvas, this.input, this.composer)
 
     this.keyboard.onkeydown = (key) => this.onKeyDown(remap(key))
     this.keyboard.onkeyup = (key) => this.onKeyUp(remap(key))
     this.keyboard.listenTo(this.input)
+    this.keyboard.listenTo(this.composer) // keys that are not text (Enter, Escape, BackSpace when empty)
     this.cursorImg.onload = this.draw
   }
 
@@ -170,10 +185,13 @@ export class Overlay {
       'paste',
       stop((e: ClipboardEvent) => this.onPaste(e.clipboardData?.getData('text/plain') ?? '')),
     )
-    on(input, 'blur', () => {
+    on(input, 'blur', () => client.store.setState({ mobile_keyboard_open: false }))
+    on(this.composer, 'blur', () => {
       this.text.reset()
+      this.keyboard.reset()
       client.store.setState({ mobile_keyboard_open: false })
     })
+    on(this.composer, 'paste', (e: ClipboardEvent) => e.stopPropagation()) // the composer takes it as text
 
     // the box follows its parent and the remote screen
     const observer = new ResizeObserver(() => this.onResize())
@@ -403,17 +421,10 @@ export class Overlay {
 
   mobileKeyboardToggle() {
     const open = this.client.state.mobile_keyboard_open
+    const box = this.text.enabled() ? this.composer : this.input
     if (open)
-      this.input.blur() // the blur handler clears the flag; set it from `open`, not from the flag
-    else {
-      if (this.text.enabled()) {
-        // let the on-screen keyboard predict and correct (the field holds the current words)
-        this.input.spellcheck = true
-        this.input.setAttribute('autocorrect', 'on')
-        this.input.setAttribute('autocapitalize', 'sentences')
-      }
-      this.input.focus()
-    }
+      box.blur() // the blur handler clears the flag; set it from `open`, not from the flag
+    else box.focus()
     this.client.store.setState({ mobile_keyboard_open: !open })
   }
 
@@ -422,7 +433,6 @@ export class Overlay {
   /////////////////////////////
 
   private onTouch(e: TouchEvent) {
-    if (e.type === 'touchstart') this.text.reset() // a tap may move the remote caret
     if (!this.client.controlling) {
       if (e.type === 'touchstart' && this.client.implicitControl) this.client.request()
       return // let the page scroll

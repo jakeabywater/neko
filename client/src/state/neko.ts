@@ -10,6 +10,11 @@ import { initSettings } from './settings'
 
 export type NekoAppOptions = Pick<NekoClientOptions, 'transport'>
 
+function inputModeFromUrl(): NekoClientOptions['inputMode'] {
+  const v = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('input') : null
+  return v === 'touch' || v === 'mouse' ? v : undefined
+}
+
 export function createNekoApp(options: NekoAppOptions = {}): NekoApp {
   const app = createAppStore()
   const client = new NekoClient({
@@ -20,6 +25,8 @@ export function createNekoApp(options: NekoAppOptions = {}): NekoApp {
       return app.getState().settings.autoplay
     },
     transport: options.transport,
+    // ?input=touch|mouse overrides the detection (to try the touch keyboard path from a desktop)
+    inputMode: inputModeFromUrl(),
   })
   const neko: NekoApp = { client, overlay: new Overlay(client), app, bus: createBus() }
   wireEvents(neko)
